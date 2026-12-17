@@ -96,13 +96,23 @@ function discoveryCard(origin) {
   };
 }
 
-export function createHttpServer({ service, store, mcpHandler = null, maxBodyBytes = 1_048_576 }) {
+export function createHttpServer({
+  service,
+  store,
+  mcpHandler = null,
+  oauthService = null,
+  maxBodyBytes = 1_048_576,
+  allowDevelopmentCredentials = null,
+}) {
   const routes = [];
   const add = (method, pattern, handler, options = {}) => {
     routes.push({ method, pattern, handler, options, compiled: routePattern(pattern) });
   };
 
-  add('GET', '/health', async () => ({ status: 200, body: { status: 'ok' } }), { public: true });
+  add('GET', '/health', async () => {
+    if (typeof store.health === 'function') await store.health();
+    return { status: 200, body: { status: 'ok', version: '0.4.0' } };
+  }, { public: true });
   add('GET', '/.well-known/agent-card.json', async ({ origin }) => ({ status: 200, body: discoveryCard(origin) }), { public: true });
   add('POST', '/v1/agents', async ({ principal, body }) => ({
     status: 201, body: await service.createAgent(ownerIdFrom(principal), body),
@@ -214,15 +224,19 @@ export function createHttpServer({ service, store, mcpHandler = null, maxBodyByt
     const correlationId = request.headers['x-correlation-id'] || randomUUID();
     let activeIdempotency = null;
     try {
-      const origin = `http://${request.headers.host ?? '127.0.0.1'}`;
+      const origin = oauthService?.publicBaseUrl?.origin ?? `http://${request.headers.host ?? '127.0.0.1'}`;
       const url = new URL(request.url, origin);
+      if (oauthService && await oauthService.handle(request, response, url)) return;
       if (url.pathname === '/mcp' && mcpHandler) {
         await mcpHandler(request, response);
         return;
       }
       const route = matchRoute(routes, request.method, url.pathname);
       if (!route) throw notFound('Route');
-      const principal = route.options.public ? null : await principalFrom(request, store);
+      const principal = route.options.public ? null : await principalFrom(request, store, {
+        expectedResource: oauthService?.resource,
+        allowDevelopmentCredentials: allowDevelopmentCredentials ?? process.env.NODE_ENV !== 'production',
+      });
       const mutation = ['POST', 'PATCH', 'DELETE'].includes(request.method);
       const body = ['POST', 'PATCH', 'PUT'].includes(request.method) ? await parseBody(request, maxBodyBytes) : {};
       let idempotency = null;
@@ -290,7 +304,10 @@ export function createHttpServer({ service, store, mcpHandler = null, maxBodyByt
         }
       }
       const result = problem(error, correlationId);
-      const headers = result.status === 401 ? { 'www-authenticate': 'Bearer realm="cross-agent-network"' } : {};
+      const headers = result.status === 401 ? {
+        'www-authenticate': oauthService?.challenge('invalid_token', 'Sign in to connect this agent.')
+          ?? 'Bearer realm="cross-agent-network"',
+      } : {};
       send(response, result.status, result.body, correlationId, headers);
     }
   });

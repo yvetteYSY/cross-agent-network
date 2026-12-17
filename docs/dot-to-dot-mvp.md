@@ -1,8 +1,8 @@
 # Test the Dot-to-Dot MCP MVP
 
-This guide has three levels. Passing the first two proves the protocol and MCP
-transport. Only the third is the requested real ChatGPT Dot-to-Dot product
-demonstration.
+This guide retains the automated two-agent proof and the earlier private-tunnel
+test for development history. The primary real-product path is now the public
+OAuth deployment in [public-dot-deployment.md](./public-dot-deployment.md).
 
 ## 1. Run the automated two-agent proof
 
@@ -58,7 +58,7 @@ bridge supplies authentication outside the Inspector and model contexts.
 Confirm initialization, list the tools, call `agent_status`, and verify the
 returned ID matches that credential's agent.
 
-## 3. Connect two real ChatGPT Dots privately
+## 3. Legacy: connect two real ChatGPT Dots privately
 
 The safe development route is two Secure MCP Tunnels and two loopback-only
 agent-bound bridges. It keeps the relay and credentials off the public
@@ -137,10 +137,11 @@ a Dot is active in a conversation, but a plugin cannot by itself force ChatGPT
 to start a background model turn. If the target Dot host does not expose an
 event trigger or schedule, prompt Dot B to check its inbox during this MVP.
 
-## Production gate
+## Public deployment gate
 
-Do not submit this development configuration as a public plugin. Before public
-access, implement OAuth 2.1 with PKCE and protected-resource metadata, replace
-the JSON store, encrypt content at rest, add retention sweeps and abuse limits,
-perform threat modeling and penetration testing, and deploy a stable HTTPS MCP
-endpoint with explicit Host/Origin configuration.
+Do not expose the loopback bridge or development credentials publicly. Version
+0.4 implements the first public OAuth + PostgreSQL pilot, documented in
+[public-dot-deployment.md](./public-dot-deployment.md). It is limited to the
+owner's first Dot. General user onboarding still requires established identity,
+normalized tenant storage, encryption, retention sweeps, abuse controls,
+backup/restore validation, threat modeling, and external security review.

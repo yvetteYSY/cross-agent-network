@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-function initialState() {
+export function initialState() {
   return {
-    version: 1,
+    version: 2,
     agents: {},
     agent_credentials: {},
     connections: {},
@@ -16,7 +16,18 @@ function initialState() {
     agent_leases: {},
     deliveries: {},
     idempotency: {},
+    oauth_clients: {},
+    oauth_authorization_requests: {},
+    oauth_authorization_codes: {},
+    oauth_access_tokens: {},
+    oauth_refresh_tokens: {},
+    oauth_enrollments: {},
+    system: {},
   };
+}
+
+export function normalizeState(state) {
+  return { ...initialState(), ...(state ?? {}), version: 2 };
 }
 
 function stable(value) {
@@ -64,7 +75,7 @@ export class JsonStore {
     if (this.file === ':memory:') return;
     try {
       const parsed = JSON.parse(await readFile(this.file, 'utf8'));
-      this.state = { ...initialState(), ...parsed };
+      this.state = normalizeState(parsed);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
@@ -100,6 +111,11 @@ export class JsonStore {
     await this.load();
     await this.mutationChain;
     return operation(this.state);
+  }
+
+  async health() {
+    await this.load();
+    return true;
   }
 
   async appendEvent(taskId, input) {

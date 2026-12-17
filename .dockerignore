@@ -1,6 +1,14 @@
 .git
 .github
+.env
+.env.*
+!.env.example
+!.env.production.example
+.tools
+coverage
 data
+docs
+examples
 node_modules
 test
 *.log

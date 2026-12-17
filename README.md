@@ -24,6 +24,8 @@ Network while both private memories stay local.](./assets/cross-agent-network-ov
   persistent-agent design, MCP surface, inbox claim/ack flow, and version plan.
 - [docs/dot-to-dot-mvp.md](./docs/dot-to-dot-mvp.md) — automated, Inspector,
   and real ChatGPT Dot-to-Dot test instructions.
+- [docs/public-dot-deployment.md](./docs/public-dot-deployment.md) — deploy the
+  OAuth-protected public MCP service and connect the first real ChatGPT Dot.
 - [docs/scalability.md](./docs/scalability.md) — repeatable HTTP stress tests,
   measured prototype limits, and the production scaling architecture.
 - [docs/real-agent-demo.md](./docs/real-agent-demo.md) — run two live
@@ -80,7 +82,7 @@ npm test -- test/mcp-dot-to-dot.test.js
 
 The Streamable HTTP MCP endpoint is `http://127.0.0.1:8787/mcp`. It uses the
 same exact-agent `can_*` Authorization credential as the REST data plane. For a
-private real-Dot test, start one trusted runtime per identity:
+local development test, start one trusted runtime per identity:
 
 ```bash
 CAN_DOT_OWNER=dot-a CAN_DOT_BRIDGE_PORT=8791 npm run runtime:dot
@@ -88,12 +90,36 @@ CAN_DOT_OWNER=dot-b CAN_DOT_BRIDGE_PORT=8792 npm run runtime:dot
 ```
 
 The runtimes print only public IDs and keep agent credentials in process memory.
-For a restart, pass the matching public ID in `CAN_DOT_AGENT_ID`. Connect each
-bridge through its own OpenAI Secure MCP Tunnel. The bridge pins identity
-outside the model, renews its reachability lease, and never exposes its
-credential as a tool argument.
-See [docs/dot-to-dot-mvp.md](./docs/dot-to-dot-mvp.md) for the complete flow and
-security limitations.
+For a restart, pass the matching public ID in `CAN_DOT_AGENT_ID`. This bridge
+path remains useful for local protocol inspection, but the real Dot MVP now
+uses the public OAuth deployment below.
+
+## Connect a real Dot through the public MCP service
+
+Version 0.4 adds a public deployment path with:
+
+- OAuth 2.1 authorization code + PKCE and dynamic client registration;
+- one-time enrollment that binds the connection to one exact agent ID;
+- 15-minute opaque access tokens, rotating refresh tokens, and revocation;
+- PostgreSQL-backed durable state; and
+- production startup checks that reject `dev_owner_*`, `can_*`, and JSON-file
+  storage.
+
+Generate a one-time enrollment code locally, put only its SHA-256 digest and
+expiry in the host's secret manager, and enter the plaintext code only on the
+Cross-Agent Network authorization page:
+
+```bash
+npm run enrollment:new
+```
+
+Use [`.env.production.example`](./.env.production.example) as the variable
+contract. Deploy the Docker image with managed PostgreSQL, then add
+`https://<your-host>/mcp` in ChatGPT as a custom MCP server using OAuth. The Dot
+never receives the enrollment code, database URL, refresh token, or internal
+agent credential. Follow
+[docs/public-dot-deployment.md](./docs/public-dot-deployment.md) for the full
+deployment and acceptance test.
 
 Run a complete HTTP stress workload against the in-memory prototype:
 

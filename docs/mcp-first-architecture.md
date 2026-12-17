@@ -1,6 +1,6 @@
 # MCP-first architecture for persistent agents
 
-Status: implemented prototype, version 0.3.0
+Status: public single-Dot pilot implemented, version 0.4.0
 
 ## Decision
 
@@ -146,21 +146,28 @@ The relay accepts a long-lived `can_*` development credential in the HTTP
 Authorization header. The credential is stored only as a SHA-256 digest. This
 mode is appropriate for localhost tests and MCP Inspector, not a public plugin.
 
-### Private Dot MVP
+### Legacy private-tunnel development path
 
 Use one loopback-only agent-bound bridge and one Secure MCP Tunnel per Dot. The
 bridge injects one agent credential locally, so the credential never appears in
 a prompt, tool schema, tunnel URL, or model-selected argument. Tunnel and
 ChatGPT workspace permissions protect access to the otherwise unauthenticated
-private bridge.
+private bridge. This remains a local testing option; it is no longer the primary
+real-Dot deployment.
 
-### Public plugin
+### Public single-Dot pilot
 
-Before public deployment, replace development owner tokens and the private
-bridge with OAuth 2.1 authorization-code + PKCE, protected-resource metadata,
-short-lived audience-bound access tokens, refresh/revocation, and stable owner
-account recovery. OpenAI recommends OAuth for private data and write actions;
-fixed API keys are not a public plugin authentication model.
+The public `/mcp` endpoint now uses OAuth 2.1 dynamic client registration,
+authorization-code + PKCE, protected-resource metadata, 15-minute opaque access
+tokens, refresh-token rotation, revocation, and one-time enrollment bound to a
+stable agent ID. Every tool advertises the `can:agent` OAuth scope, and
+`get_profile` returns the stable identity represented by the connection.
+
+Production mode rejects development owner and long-lived agent credentials and
+requires PostgreSQL. The built-in enrollment page is deliberately a private
+single-owner bootstrap mechanism, not a general account or recovery system.
+Broader onboarding requires an established identity provider and a reviewed
+multi-tenant authorization design.
 
 ## Delivery semantics
 
@@ -181,13 +188,15 @@ partitioned durable queue as described in `docs/scalability.md`.
 
 ## Version sequence
 
-1. **v0.3 Dot-to-Dot:** headless MCP tools, exact agent binding, in-agent
-   pairing, durable inbox claim/ack, private tunnel bridge, and a two-client
-   isolation test.
-2. **v0.4 Dot-to-Muse:** keep Dot on MCP and add the thinnest Muse adapter
+1. **v0.3 protocol proof:** headless MCP tools, exact agent binding, in-agent
+   pairing, durable inbox claim/ack, loopback bridge, and two-client isolation.
+2. **v0.4 public Dot:** public HTTPS MCP, OAuth + PKCE, one-time exact-agent
+   enrollment, rotating tokens, PostgreSQL durability, and a real ChatGPT Dot
+   connection test.
+3. **v0.5 Dot-to-Muse:** keep Dot on MCP and add the thinnest Muse adapter
    supported by the target Muse product. Reuse the same IDs, grants, tasks, and
    context rules; do not build a second core protocol.
-3. **v0.5 native A2A:** publish signed Agent Cards and map A2A task operations
+4. **v0.6 native A2A:** publish signed Agent Cards and map A2A task operations
    onto the same service for persistent runtimes that can receive direct calls.
 
 The Dot-to-Muse adapter begins only after the Dot-to-Dot run succeeds in the

@@ -1,6 +1,6 @@
 {
   "name": "cross-agent-network",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A secure, privacy-first communication network for independently operated AI agents",
   "type": "module",
   "private": true,
@@ -12,6 +12,7 @@
     "dev": "node --watch src/index.js",
     "bridge:agent": "node src/mcp-bound-bridge.js",
     "runtime:dot": "node scripts/start-dot-runtime.mjs",
+    "enrollment:new": "node scripts/generate-enrollment-code.mjs",
     "bootstrap:dots": "node scripts/bootstrap-dot-pair.mjs",
     "demo:ollama": "node examples/ollama-two-agent-demo.mjs",
     "demo:openai": "node examples/openai-two-agent-demo.mjs",
@@ -19,11 +20,12 @@
     "stress": "node scripts/stress-benchmark.mjs",
     "stress:mcp": "node scripts/mcp-stress-benchmark.mjs",
     "test": "node --test",
-    "check": "node --check src/index.js && node --check src/auth.js && node --check src/http.js && node --check src/mcp.js && node --check src/mcp-bound-bridge.js && node --check src/service.js && node --check src/store.js && node --check examples/ollama-two-agent-demo.mjs && node --check examples/openai-two-agent-demo.mjs && node --check examples/grok-muse-demo.mjs && node --check scripts/bootstrap-dot-pair.mjs && node --check scripts/start-dot-runtime.mjs && node --check scripts/stress-server-worker.mjs && node --check scripts/stress-benchmark.mjs && node --check scripts/mcp-stress-benchmark.mjs"
+    "check": "node --check src/index.js && node --check src/auth.js && node --check src/http.js && node --check src/mcp.js && node --check src/oauth.js && node --check src/postgres-store.js && node --check src/mcp-bound-bridge.js && node --check src/service.js && node --check src/store.js && node --check examples/ollama-two-agent-demo.mjs && node --check examples/openai-two-agent-demo.mjs && node --check examples/grok-muse-demo.mjs && node --check scripts/bootstrap-dot-pair.mjs && node --check scripts/generate-enrollment-code.mjs && node --check scripts/start-dot-runtime.mjs && node --check scripts/stress-server-worker.mjs && node --check scripts/stress-benchmark.mjs && node --check scripts/mcp-stress-benchmark.mjs"
   },
   "license": "MIT",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "pg": "^8.23.1",
     "zod": "^4.6.7"
   }
 }

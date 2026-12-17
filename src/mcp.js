@@ -21,6 +21,7 @@ const annotations = {
   idempotentWrite: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   revoke: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };
+const protectedToolMeta = { securitySchemes: [{ type: 'oauth2', scopes: ['can:agent'] }] };
 
 const jsonObject = z.record(z.string(), z.unknown());
 const connectionOutput = {
@@ -152,11 +153,27 @@ async function idempotentMutation(store, agentId, tool, key, input, operation) {
 
 export function createAgentMcpServer({ service, store, agentId }) {
   const server = new McpServer(
-    { name: 'cross-agent-network', version: '0.3.0' },
+    { name: 'cross-agent-network', version: '0.4.0' },
     {
       instructions: 'Use agent_status first. Share only task-minimum context. inbox_list is content-free; task_claim reveals a task only to its exact assignee. Never place credentials, private memory, hidden prompts, or unrelated conversation history in task or message content.',
     },
   );
+
+  server.registerTool('get_profile', {
+    title: 'Get this connected agent profile',
+    description: 'Return the stable profile represented by the current authenticated connection. The identity comes only from the verified OAuth token.',
+    inputSchema: {},
+    outputSchema: {
+      id: z.string().min(1),
+      name: z.string().optional(),
+      nickname: z.string().optional(),
+    },
+    annotations: annotations.read,
+    _meta: { ...protectedToolMeta, 'openai/profile': true },
+  }, guarded(async () => {
+    const agent = await service.getAgentRuntimeStatus(agentId);
+    return { id: agent.agent_id, name: agent.name, nickname: `${agent.name} · ${agent.provider}` };
+  }));
 
   server.registerTool('agent_status', {
     title: 'Get this agent network identity',
@@ -170,6 +187,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
       lease: jsonObject.nullable(),
     },
     annotations: annotations.read,
+    _meta: protectedToolMeta,
   }, guarded(async () => service.getAgentRuntimeStatus(agentId)));
 
   server.registerTool('agent_lease_renew', {
@@ -182,6 +200,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
       expires_at: z.string(),
     },
     annotations: annotations.idempotentWrite,
+    _meta: protectedToolMeta,
   }, guarded(async ({ lease_seconds }) => service.renewAgentLease(agentId, lease_seconds)));
 
   server.registerTool('connection_list', {
@@ -190,6 +209,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     inputSchema: {},
     outputSchema: { connections: z.array(z.object(connectionOutput)) },
     annotations: annotations.read,
+    _meta: protectedToolMeta,
   }, guarded(async () => ({ connections: await service.listConnectionsAsAgent(agentId) })));
 
   server.registerTool('connection_request', {
@@ -203,6 +223,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: connectionOutput,
     annotations: annotations.write,
+    _meta: protectedToolMeta,
   }, guarded(async (input) => idempotentMutation(store, agentId, 'connection_request', input.idempotency_key, input, () =>
     service.createConnectionAsAgent(agentId, input))));
 
@@ -216,6 +237,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: connectionOutput,
     annotations: annotations.write,
+    _meta: protectedToolMeta,
   }, guarded(async (input) => idempotentMutation(store, agentId, 'connection_accept', input.idempotency_key, input, () =>
     service.acceptConnectionAsAgent(agentId, input.connection_id, input))));
 
@@ -225,6 +247,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     inputSchema: { connection_id: z.string().min(1).max(100) },
     outputSchema: connectionOutput,
     annotations: annotations.revoke,
+    _meta: protectedToolMeta,
   }, guarded(async ({ connection_id }) => service.revokeConnectionAsAgent(agentId, connection_id)));
 
   server.registerTool('inbox_list', {
@@ -246,6 +269,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
       attempt_count: z.number().int(),
     })) },
     annotations: annotations.read,
+    _meta: protectedToolMeta,
   }, guarded(async () => ({ deliveries: await service.listInbox(agentId) })));
 
   server.registerTool('task_send', {
@@ -272,6 +296,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: taskOutput,
     annotations: annotations.write,
+    _meta: protectedToolMeta,
   }, guarded(async (input) => idempotentMutation(store, agentId, 'task_send', input.idempotency_key, input, () =>
     service.createTask(agentId, input))));
 
@@ -284,6 +309,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: { task: z.object(taskOutput), delivery: z.object(deliveryOutput) },
     annotations: annotations.write,
+    _meta: protectedToolMeta,
   }, guarded(async ({ task_id, visibility_timeout_seconds }) => {
     const claimed = await service.claimTask(agentId, task_id, visibility_timeout_seconds);
     return { task: claimed.task, delivery: publicDelivery(claimed.delivery) };
@@ -298,6 +324,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: { delivery: z.object(deliveryOutput) },
     annotations: annotations.idempotentWrite,
+    _meta: protectedToolMeta,
   }, guarded(async ({ task_id, claim_token }) => ({
     delivery: publicDelivery(await service.acknowledgeTask(agentId, task_id, claim_token)),
   })));
@@ -312,6 +339,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
       context_manifest: jsonObject,
     },
     annotations: annotations.read,
+    _meta: protectedToolMeta,
   }, guarded(async ({ task_id }) => ({
     task: await service.getTask(agentId, task_id),
     messages: await service.listMessages(agentId, task_id),
@@ -335,6 +363,7 @@ export function createAgentMcpServer({ service, store, agentId }) {
     },
     outputSchema: messageOutput,
     annotations: annotations.write,
+    _meta: protectedToolMeta,
   }, guarded(async (input) => idempotentMutation(store, agentId, 'message_reply', input.idempotency_key, input, () =>
     service.createMessage(agentId, input.task_id, input))));
 
@@ -369,7 +398,14 @@ function sendJson(response, status, body, headers = {}) {
   response.end(payload);
 }
 
-export function createMcpHttpHandler({ service, store, allowedHosts = null, allowedOrigins = null }) {
+export function createMcpHttpHandler({
+  service,
+  store,
+  oauthService = null,
+  allowedHosts = null,
+  allowedOrigins = null,
+  allowDevelopmentCredentials = null,
+}) {
   const configuredHosts = allowedHosts ?? (process.env.CROSS_AGENT_NETWORK_ALLOWED_HOSTS ?? 'localhost,127.0.0.1')
     .split(',').map((value) => value.trim()).filter(Boolean);
   const configuredOrigins = allowedOrigins ?? (process.env.CROSS_AGENT_NETWORK_ALLOWED_ORIGINS ?? 'http://localhost:6274,http://127.0.0.1:6274')
@@ -409,7 +445,10 @@ export function createMcpHttpHandler({ service, store, allowedHosts = null, allo
     let server;
     let transport;
     try {
-      const principal = await principalFrom(request, store);
+      const principal = await principalFrom(request, store, {
+        expectedResource: oauthService?.resource,
+        allowDevelopmentCredentials: allowDevelopmentCredentials ?? process.env.NODE_ENV !== 'production',
+      });
       const agentId = agentIdFrom(principal);
       for (const [name, value] of Object.entries(corsHeaders)) response.setHeader(name, value);
       server = createAgentMcpServer({ service, store, agentId });
@@ -419,7 +458,11 @@ export function createMcpHttpHandler({ service, store, allowedHosts = null, allo
     } catch (error) {
       if (!response.headersSent) {
         const status = error instanceof AppError ? error.status : 500;
-        const headers = status === 401 ? { 'www-authenticate': 'Bearer realm="cross-agent-network"', ...corsHeaders } : corsHeaders;
+        const headers = status === 401 ? {
+          'www-authenticate': oauthService?.challenge('invalid_token', 'Sign in to connect this agent.')
+            ?? 'Bearer realm="cross-agent-network"',
+          ...corsHeaders,
+        } : corsHeaders;
         sendJson(response, status, {
           jsonrpc: '2.0',
           error: { code: status === 401 ? -32001 : -32603, message: error instanceof AppError ? error.detail : 'Internal server error' },

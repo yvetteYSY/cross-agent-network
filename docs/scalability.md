@@ -92,10 +92,23 @@ the MCP transport is not the limiting architecture. The RSS figure covers the
 single Node process containing both the load generator and worker thread, so it
 must not be interpreted as server-only memory.
 
+### Public-OAuth regression, version 0.4.0
+
+Measured on 2026-12-16 after the public OAuth boundary was added. The MCP data
+path completed 200 flows at concurrency 20 with 1,000 successful tool calls and
+zero failures: 234.90 calls/second, 738 ms flow p95, 939 ms flow p99, and 153 MB
+RSS growth. OAuth enrollment and token exchange are tested separately because
+they occur at connection time rather than once per tool call.
+
+The production container was also built and run against PostgreSQL. A two-client
+database test performed 20 concurrent cross-process-style mutations through
+separate pools and observed all 20 writes after restart-safe persistence.
+These are smoke tests, not a capacity claim.
+
 ## Why the prototype bends
 
-The bottleneck is storage architecture rather than HTTP parsing or policy
-checks:
+The bottleneck is storage architecture rather than HTTP parsing, OAuth, or
+policy checks:
 
 - every mutation is serialized through one process-wide promise chain;
 - every mutation clones the complete state object;
@@ -106,7 +119,9 @@ checks:
 - task listing scans and sorts the global task collection;
 - idempotency reservation and completion add more full-state mutations;
 - SSE subscribers live in one process and cannot fan out across replicas; and
-- the file-backed store cannot safely support multiple API processes.
+- the file-backed store cannot safely support multiple API processes; and
+- the version 0.4 PostgreSQL adapter makes writes durable and cross-process
+  safe, but still locks and rewrites one complete JSONB state record.
 
 These choices are useful for a transparent prototype and negative security
 tests. They are not a production persistence model.
@@ -121,8 +136,11 @@ deterministic. Do not add model inference to this tier.
 
 ### 2. Transactional database
 
-Replace full-state cloning and JSON snapshots with PostgreSQL tables and
-transactions. Required indexes include:
+Version 0.4 introduces a transitional PostgreSQL store for the single-Dot
+pilot. It uses a row lock around one JSONB state document, which prevents lost
+writes but deliberately does not claim horizontal scalability. Replace that
+document with normalized PostgreSQL tables and task-scoped transactions before
+multi-tenant scale. Required indexes include:
 
 - credentials by token digest;
 - tasks by connection and creation time;
@@ -174,11 +192,14 @@ cross-agent reads, revocation races, replay attempts, and idempotency conflicts.
 
 ## Recommended rollout gate
 
-Do not expose the current JSON store as a public multi-tenant service. Before a
-private external pilot, require PostgreSQL persistence, production identity,
-rate limiting, queue-backed delivery, shared event fan-out, encrypted storage,
-backup/restore testing, and an external security review. Re-run this workload
-from a separate host for at least 15 minutes and require:
+Do not expose the JSON development store as a public service. The version 0.4
+OAuth + PostgreSQL deployment is intentionally limited to a single-owner,
+non-sensitive connectivity pilot. Before unrelated users or multi-tenant data,
+require normalized PostgreSQL storage, production account identity and
+recovery, distributed rate limiting, queue-backed delivery, shared event
+fan-out, encrypted storage, backup/restore testing, and an external security
+review. Re-run this workload from a separate host for at least 15 minutes and
+require:
 
 - zero authorization or context-isolation failures;
 - zero duplicate side effects under retries;
