@@ -1,4 +1,5 @@
 import { createHttpServer } from './http.js';
+import { createMcpHttpHandler } from './mcp.js';
 import { RelayService } from './service.js';
 import { JsonStore } from './store.js';
 
@@ -16,7 +17,8 @@ const maxBodyBytes = Number(process.env.CROSS_AGENT_NETWORK_MAX_BODY_BYTES
 const store = new JsonStore(dataFile);
 await store.load();
 const service = new RelayService(store);
-const server = createHttpServer({ service, store, maxBodyBytes });
+const mcpHandler = createMcpHttpHandler({ service, store });
+const server = createHttpServer({ service, store, mcpHandler, maxBodyBytes });
 
 server.listen(port, host, () => {
   console.log(`Cross-Agent Network listening on http://${host}:${port}`);

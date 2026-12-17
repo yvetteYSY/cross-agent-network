@@ -132,6 +132,70 @@ function connectionAllows(connection, scope) {
     && connection.effective_grant.scopes.includes(scope);
 }
 
+function createConnectionRecord(state, fromAgentId, input) {
+  const grant = validateGrant(input.proposed_grant);
+  if (!PRIVACY_MODES.has(input.privacy_mode)) throw badRequest('invalid_privacy_mode', 'privacy_mode is not supported.');
+  const from = assertAgent(state, fromAgentId);
+  const to = state.agents[input.to_agent_id];
+  if (!to) throw notFound('Receiving agent');
+  if (from.id === to.id) throw badRequest('invalid_connection', 'An agent cannot connect to itself.');
+  const duplicate = Object.values(state.connections).find((connection) =>
+    connection.from_agent_id === from.id && connection.to_agent_id === to.id && ['pending', 'active'].includes(connection.state));
+  if (duplicate) throw conflict('connection_exists', 'A pending or active connection already exists for these agents.');
+  const connection = {
+    id: id('con'), from_agent_id: from.id, to_agent_id: to.id,
+    proposed_grant: grant, effective_grant: null, privacy_mode: input.privacy_mode,
+    state: 'pending', created_at: now(), accepted_at: null, revoked_at: null,
+  };
+  state.connections[connection.id] = connection;
+  return connection;
+}
+
+function acceptConnectionRecord(state, receivingAgentId, connectionId, input) {
+  const acceptedGrant = validateGrant(input.grant);
+  const connection = state.connections[connectionId];
+  if (!connection || connection.to_agent_id !== receivingAgentId) throw notFound('Connection');
+  if (connection.state !== 'pending') throw conflict('invalid_connection_state', 'Only pending connections can be accepted.');
+  const proposed = new Set(connection.proposed_grant.scopes);
+  if (acceptedGrant.scopes.some((scope) => !proposed.has(scope))) {
+    throw badRequest('grant_escalation', 'The accepted grant cannot add scopes that were not proposed.');
+  }
+  const proposedSkills = new Set(connection.proposed_grant.allowed_skills);
+  if (acceptedGrant.allowed_skills.some((skill) => !proposedSkills.has(skill))) {
+    throw badRequest('grant_escalation', 'The accepted grant cannot add skills that were not proposed.');
+  }
+  connection.effective_grant = {
+    ...acceptedGrant,
+    denied_data: [...new Set([...connection.proposed_grant.denied_data, ...acceptedGrant.denied_data])],
+    max_tasks_per_hour: Math.min(connection.proposed_grant.max_tasks_per_hour, acceptedGrant.max_tasks_per_hour),
+    max_artifact_bytes: Math.min(connection.proposed_grant.max_artifact_bytes, acceptedGrant.max_artifact_bytes),
+    human_approval: [...new Set([...connection.proposed_grant.human_approval, ...acceptedGrant.human_approval])],
+    expires_at: new Date(Math.min(
+      Date.parse(connection.proposed_grant.expires_at),
+      Date.parse(acceptedGrant.expires_at),
+    )).toISOString(),
+  };
+  connection.state = 'active';
+  connection.accepted_at = now();
+  return connection;
+}
+
+function revokeConnectionRecord(state, agentId, connectionId) {
+  const connection = state.connections[connectionId];
+  if (!connection || ![connection.from_agent_id, connection.to_agent_id].includes(agentId)) throw notFound('Connection');
+  if (connection.state !== 'revoked') {
+    connection.state = 'revoked';
+    connection.revoked_at = now();
+  }
+  return connection;
+}
+
+function effectiveDeliveryState(delivery) {
+  if (delivery.state === 'claimed' && Date.parse(delivery.claim_expires_at) <= Date.now()) return 'available';
+  if (delivery.state === 'queued') return 'available';
+  return delivery.state;
+}
+
 export class RelayService {
   constructor(store) {
     this.store = store;
@@ -197,25 +261,46 @@ export class RelayService {
     });
   }
 
+  async getAgentRuntimeStatus(agentId) {
+    return this.store.read((state) => {
+      const agent = assertAgent(state, agentId);
+      const lease = state.agent_leases[agentId] ?? null;
+      return {
+        agent_id: agent.id,
+        name: agent.name,
+        provider: agent.provider,
+        reachable: lease != null && Date.parse(lease.expires_at) > Date.now(),
+        lease,
+      };
+    });
+  }
+
+  async renewAgentLease(agentId, leaseSeconds = 90) {
+    if (!Number.isInteger(leaseSeconds) || leaseSeconds < 30 || leaseSeconds > 300) {
+      throw badRequest('invalid_lease', 'lease_seconds must be an integer between 30 and 300.');
+    }
+    return this.store.mutate((state) => {
+      assertAgent(state, agentId);
+      const renewedAt = now();
+      const lease = {
+        agent_id: agentId,
+        renewed_at: renewedAt,
+        expires_at: new Date(Date.parse(renewedAt) + leaseSeconds * 1000).toISOString(),
+      };
+      state.agent_leases[agentId] = lease;
+      return lease;
+    });
+  }
+
   async createConnection(ownerId, input) {
-    const grant = validateGrant(input.proposed_grant);
-    if (!PRIVACY_MODES.has(input.privacy_mode)) throw badRequest('invalid_privacy_mode', 'privacy_mode is not supported.');
     return this.store.mutate((state) => {
       const from = assertOwnerAgent(state, ownerId, input.from_agent_id);
-      const to = state.agents[input.to_agent_id];
-      if (!to) throw notFound('Receiving agent');
-      if (from.id === to.id) throw badRequest('invalid_connection', 'An agent cannot connect to itself.');
-      const duplicate = Object.values(state.connections).find((connection) =>
-        connection.from_agent_id === from.id && connection.to_agent_id === to.id && ['pending', 'active'].includes(connection.state));
-      if (duplicate) throw conflict('connection_exists', 'A pending or active connection already exists for these agents.');
-      const connection = {
-        id: id('con'), from_agent_id: from.id, to_agent_id: to.id,
-        proposed_grant: grant, effective_grant: null, privacy_mode: input.privacy_mode,
-        state: 'pending', created_at: now(), accepted_at: null, revoked_at: null,
-      };
-      state.connections[connection.id] = connection;
-      return connection;
+      return createConnectionRecord(state, from.id, input);
     });
+  }
+
+  async createConnectionAsAgent(agentId, input) {
+    return this.store.mutate((state) => createConnectionRecord(state, agentId, input));
   }
 
   async listConnections(ownerId) {
@@ -224,36 +309,26 @@ export class RelayService {
       .sort((a, b) => a.created_at.localeCompare(b.created_at)));
   }
 
+  async listConnectionsAsAgent(agentId) {
+    return this.store.read((state) => {
+      assertAgent(state, agentId);
+      return Object.values(state.connections)
+        .filter((connection) => [connection.from_agent_id, connection.to_agent_id].includes(agentId))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+    });
+  }
+
   async acceptConnection(ownerId, connectionId, input) {
-    const acceptedGrant = validateGrant(input.grant);
     return this.store.mutate((state) => {
       const connection = state.connections[connectionId];
       if (!connection) throw notFound('Connection');
       assertOwnerAgent(state, ownerId, connection.to_agent_id);
-      if (connection.state !== 'pending') throw conflict('invalid_connection_state', 'Only pending connections can be accepted.');
-      const proposed = new Set(connection.proposed_grant.scopes);
-      if (acceptedGrant.scopes.some((scope) => !proposed.has(scope))) {
-        throw badRequest('grant_escalation', 'The accepted grant cannot add scopes that were not proposed.');
-      }
-      const proposedSkills = new Set(connection.proposed_grant.allowed_skills);
-      if (acceptedGrant.allowed_skills.some((skill) => !proposedSkills.has(skill))) {
-        throw badRequest('grant_escalation', 'The accepted grant cannot add skills that were not proposed.');
-      }
-      connection.effective_grant = {
-        ...acceptedGrant,
-        denied_data: [...new Set([...connection.proposed_grant.denied_data, ...acceptedGrant.denied_data])],
-        max_tasks_per_hour: Math.min(connection.proposed_grant.max_tasks_per_hour, acceptedGrant.max_tasks_per_hour),
-        max_artifact_bytes: Math.min(connection.proposed_grant.max_artifact_bytes, acceptedGrant.max_artifact_bytes),
-        human_approval: [...new Set([...connection.proposed_grant.human_approval, ...acceptedGrant.human_approval])],
-        expires_at: new Date(Math.min(
-          Date.parse(connection.proposed_grant.expires_at),
-          Date.parse(acceptedGrant.expires_at),
-        )).toISOString(),
-      };
-      connection.state = 'active';
-      connection.accepted_at = now();
-      return connection;
+      return acceptConnectionRecord(state, connection.to_agent_id, connectionId, input);
     });
+  }
+
+  async acceptConnectionAsAgent(agentId, connectionId, input) {
+    return this.store.mutate((state) => acceptConnectionRecord(state, agentId, connectionId, input));
   }
 
   async revokeConnection(ownerId, connectionId) {
@@ -269,6 +344,10 @@ export class RelayService {
       }
       return connection;
     });
+  }
+
+  async revokeConnectionAsAgent(agentId, connectionId) {
+    return this.store.mutate((state) => revokeConnectionRecord(state, agentId, connectionId));
   }
 
   async createTask(agentId, input) {
@@ -326,12 +405,126 @@ export class RelayService {
         state: 'submitted', created_at: createdAt, updated_at: createdAt, deleted_at: null,
       };
       state.tasks[created.id] = created;
+      state.deliveries[created.id] = {
+        task_id: created.id,
+        agent_id: created.assignee_agent_id,
+        state: 'queued',
+        available_at: createdAt,
+        claimed_at: null,
+        claim_expires_at: null,
+        claim_token_digest: null,
+        acknowledged_at: null,
+        attempt_count: 0,
+      };
       return created;
     });
     await this.store.appendEvent(task.id, {
       id: id('evt'), type: 'task.created', actor_id: task.sender_agent_id, occurred_at: now(), data: { state: task.state },
     });
+    await this.store.appendInboxEvent(task.assignee_agent_id, {
+      id: id('iev'),
+      type: 'inbox.task_available',
+      occurred_at: now(),
+      task_id: task.id,
+      connection_id: task.connection_id,
+      sender_agent_id: task.sender_agent_id,
+    });
     return task;
+  }
+
+  async listInbox(agentId) {
+    return this.store.read((state) => {
+      assertAgent(state, agentId);
+      return Object.values(state.tasks)
+        .filter((task) => !task.deleted_at && task.assignee_agent_id === agentId)
+        .filter((task) => connectionAllows(state.connections[task.connection_id], 'tasks:read'))
+        .map((task) => {
+          const delivery = state.deliveries[task.id] ?? {
+            task_id: task.id,
+            agent_id: agentId,
+            state: 'queued',
+            available_at: task.created_at,
+            claimed_at: null,
+            claim_expires_at: null,
+            acknowledged_at: null,
+            attempt_count: 0,
+          };
+          return {
+            task_id: task.id,
+            connection_id: task.connection_id,
+            sender_agent_id: task.sender_agent_id,
+            context_id: task.context.id,
+            sensitivity: task.sensitivity,
+            data_labels: task.data_labels,
+            content_digest: task.content_digest,
+            delivery_state: effectiveDeliveryState(delivery),
+            available_at: delivery.available_at,
+            claim_expires_at: delivery.claim_expires_at,
+            acknowledged_at: delivery.acknowledged_at,
+            attempt_count: delivery.attempt_count,
+          };
+        })
+        .filter((delivery) => delivery.delivery_state !== 'acknowledged')
+        .sort((a, b) => a.available_at.localeCompare(b.available_at));
+    });
+  }
+
+  async claimTask(agentId, taskId, visibilityTimeoutSeconds = 60) {
+    if (!Number.isInteger(visibilityTimeoutSeconds) || visibilityTimeoutSeconds < 15 || visibilityTimeoutSeconds > 300) {
+      throw badRequest('invalid_visibility_timeout', 'visibility_timeout_seconds must be an integer between 15 and 300.');
+    }
+    const claimToken = `clm_${randomBytes(32).toString('base64url')}`;
+    const claimed = await this.store.mutate((state) => {
+      const task = assertAgentTask(state, agentId, taskId);
+      if (task.assignee_agent_id !== agentId || task.deleted_at) throw notFound('Task');
+      assertScope(state.connections[task.connection_id], 'tasks:read');
+      const delivery = state.deliveries[task.id] ?? {
+        task_id: task.id,
+        agent_id: agentId,
+        state: 'queued',
+        available_at: task.created_at,
+        claimed_at: null,
+        claim_expires_at: null,
+        claim_token_digest: null,
+        acknowledged_at: null,
+        attempt_count: 0,
+      };
+      const stateNow = effectiveDeliveryState(delivery);
+      if (stateNow === 'acknowledged') throw conflict('delivery_acknowledged', 'The task delivery was already acknowledged.');
+      if (stateNow === 'claimed') throw conflict('delivery_claimed', 'The task delivery is already claimed.', { retryable: true });
+      const claimedAt = now();
+      Object.assign(delivery, {
+        state: 'claimed',
+        claimed_at: claimedAt,
+        claim_expires_at: new Date(Date.parse(claimedAt) + visibilityTimeoutSeconds * 1000).toISOString(),
+        claim_token_digest: digest(claimToken),
+        attempt_count: delivery.attempt_count + 1,
+      });
+      state.deliveries[task.id] = delivery;
+      return { task, delivery };
+    });
+    return { task: claimed.task, delivery: { ...claimed.delivery, claim_token: claimToken, claim_token_digest: undefined } };
+  }
+
+  async acknowledgeTask(agentId, taskId, claimToken) {
+    assertString(claimToken, 'claim_token', { min: 40, max: 100 });
+    return this.store.mutate((state) => {
+      const task = assertAgentTask(state, agentId, taskId);
+      if (task.assignee_agent_id !== agentId) throw notFound('Task');
+      const delivery = state.deliveries[taskId];
+      if (!delivery || delivery.agent_id !== agentId || delivery.claim_token_digest !== digest(claimToken)) {
+        throw notFound('Task delivery');
+      }
+      if (delivery.state === 'acknowledged') {
+        return { ...delivery, claim_token_digest: undefined };
+      }
+      if (delivery.state !== 'claimed' || Date.parse(delivery.claim_expires_at) <= Date.now()) {
+        throw conflict('claim_expired', 'The task claim expired and must be reacquired.');
+      }
+      delivery.state = 'acknowledged';
+      delivery.acknowledged_at = now();
+      return { ...delivery, claim_token_digest: undefined };
+    });
   }
 
   async listTasks(agentId, filters = {}) {
@@ -438,6 +631,18 @@ export class RelayService {
       id: id('evt'), type: 'message.created', actor_id: message.sender_agent_id, occurred_at: now(),
       data: { message_id: message.id, sequence: message.sequence },
     });
+    const recipientAgentId = await this.store.read((state) => {
+      const task = state.tasks[taskId];
+      return task.sender_agent_id === message.sender_agent_id ? task.assignee_agent_id : task.sender_agent_id;
+    });
+    await this.store.appendInboxEvent(recipientAgentId, {
+      id: id('iev'),
+      type: 'inbox.message_available',
+      occurred_at: now(),
+      task_id: taskId,
+      message_id: message.id,
+      sender_agent_id: message.sender_agent_id,
+    });
     return message;
   }
 
@@ -539,6 +744,16 @@ export class RelayService {
       const task = assertAgentTask(state, agentId, taskId);
       assertScope(state.connections[task.connection_id], 'tasks:read');
       return state.events[taskId] ?? [];
+    });
+  }
+
+  async listInboxEvents(agentId, afterSequence = 0) {
+    if (!Number.isInteger(afterSequence) || afterSequence < 0) {
+      throw badRequest('invalid_cursor', 'after_sequence must be a non-negative integer.');
+    }
+    return this.store.read((state) => {
+      assertAgent(state, agentId);
+      return (state.inbox_events[agentId] ?? []).filter((event) => event.sequence > afterSequence);
     });
   }
 }

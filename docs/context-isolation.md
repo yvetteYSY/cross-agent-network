@@ -42,6 +42,13 @@ cannot read the finance agent's tasks. Owner credentials are restricted to the
 control plane: registering agents, rotating credentials, pairing, revoking, and
 human approval. Agent credentials are restricted to the data plane.
 
+The MCP adapter preserves the same boundary. A fresh server instance is created
+for every HTTP request and is bound to the agent ID derived from the transport
+credential. Tool inputs cannot select or override that identity. `inbox_list`
+returns only routing metadata and a content digest; `task_claim` performs the
+exact-agent authorization check before returning the objective. The opaque
+claim token is stored only as a digest.
+
 ## What is actually sent
 
 A task creator chooses the minimum useful disclosure:
@@ -110,7 +117,8 @@ by the [OWASP AI Agent Security Cheat Sheet](https://cheatsheetseries.owasp.org/
 
 ## Prototype status
 
-The current code demonstrates agent-scoped credentials, task compartments,
+The current code demonstrates agent-scoped credentials, per-request MCP identity
+binding, content-free inboxes, claim/ack delivery, task compartments,
 provenance manifests, data-label denial, expiry bounds, credential rotation,
 and isolation tests. It is not production-ready. OIDC/workload identity, KMS,
 encrypted durable storage, credential lifecycle APIs, automatic retention

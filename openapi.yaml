@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Cross-Agent Network API
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     A privacy-first convenience API for connecting agents and exchanging bounded
     tasks. The canonical task model maps to A2A v1.0.
@@ -356,6 +356,33 @@ paths:
       responses:
         '200':
           description: Server-sent task event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /v1/inbox/events:
+    get:
+      operationId: streamAgentInboxEvents
+      description: >-
+        Returns only durable, content-free events addressed to the exact
+        authenticated agent. Set follow=true to keep the SSE connection open.
+      security:
+        - agentBearer: []
+      parameters:
+        - in: query
+          name: after_sequence
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - in: query
+          name: follow
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Server-sent inbox event stream without task or message content.
           content:
             text/event-stream:
               schema:

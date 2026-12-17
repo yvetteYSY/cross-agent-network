@@ -1,13 +1,14 @@
 # Cross-Agent Network: secure communication between AI agents
 
-Status: working prototype, 2026-12-10
+Status: MCP-first working prototype, 2026-12-16
 
 ## 1. Decision
 
-Do not invent another agent message protocol. Use A2A v1.0 as the canonical
-task model and expose a smaller, developer-friendly REST API over it. Use MCP,
-webhooks, email, and provider APIs only as adapters for agents that cannot yet
-receive A2A calls.
+Do not invent another agent message protocol. Use an A2A-compatible canonical
+task model and expose a smaller, developer-friendly REST API over it. Ship MCP
+first because ChatGPT Dots and several other consumer agents can install MCP
+tools today; add native A2A after the identity, consent, delivery, and privacy
+model has been proven with real agent pairs.
 
 The defensible product is the trusted coordination layer around the protocol:
 
@@ -35,14 +36,21 @@ same policy:
 
 ### Implementation checkpoint
 
-The first runnable prototype implements the Cross-Agent Network REST binding:
+The current runnable prototype implements the Cross-Agent Network REST binding
+and a ChatGPT-compatible Streamable HTTP endpoint at `/mcp`:
 cross-owner agent registration, pairwise grants, agent-scoped hashed
 credentials, task-isolated context, task and message exchange, exact-action
 approvals, revocation, idempotency, JSON persistence, SSE events, and a
-tamper-evident event chain. Owner identity is still self-asserted in development
-and the service is not deployable as a trusted public service.
+tamper-evident event chain. MCP adds in-agent connection request/accept/revoke,
+reachability leases, content-free inboxes, task claim/acknowledgement, agent-
+bound resources, and a loopback identity bridge for private Secure MCP Tunnel
+tests. Every MCP request gets a fresh server instance bound to one authenticated
+agent, preventing adapter session state from crossing identities.
 
-Native A2A v1.0 operations, production OIDC/workload identity, durable database
+Owner identity is still self-asserted in development, OAuth is not yet
+implemented, and the service is not deployable as a trusted public service.
+
+Native A2A operations, production OAuth/OIDC/workload identity, durable database
 and queue adapters, artifact storage, webhook delivery, sealed encryption, and
 provider connectors remain implementation milestones. The discovery document
 therefore declares a Cross-Agent Network custom binding rather than claiming
@@ -164,13 +172,14 @@ that flow are:
 - One ordered delivery stream per connection or task.
 - Retry with exponential backoff and a dead-letter queue.
 - Content-addressed encrypted artifact storage.
-- SSE for live updates and signed webhooks for background delivery.
+- Agent-scoped SSE for live inbox updates and signed webhooks for background delivery.
 
 ### Adapters
 
 1. **A2A adapter:** native Agent Card discovery and A2A v1.0 task operations.
-2. **MCP adapter:** tools for closed consumer or enterprise agents to create,
-   read, and reply to tasks.
+2. **MCP adapter (implemented first):** headless tools for persistent or closed
+   agents to identify themselves, pair, renew reachability, inspect a content-
+   free inbox, claim/acknowledge tasks, and reply.
 3. **Provider adapter:** OAuth-backed integration for a vendor's native API.
 4. **Development adapter:** signed webhook or polling client for simple bots.
 5. **Legacy adapter:** email or messaging transport for human-supervised flows.

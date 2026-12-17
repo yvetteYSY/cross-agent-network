@@ -12,6 +12,9 @@ function initialState() {
     messages: {},
     approvals: {},
     events: {},
+    inbox_events: {},
+    agent_leases: {},
+    deliveries: {},
     idempotency: {},
   };
 }
@@ -52,6 +55,7 @@ export class JsonStore {
     this.writeChain = Promise.resolve();
     this.mutationChain = Promise.resolve();
     this.listeners = new Map();
+    this.inboxListeners = new Map();
   }
 
   async load() {
@@ -124,6 +128,32 @@ export class JsonStore {
     return () => {
       listeners.delete(listener);
       if (listeners.size === 0) this.listeners.delete(taskId);
+    };
+  }
+
+  async appendInboxEvent(agentId, input) {
+    const event = await this.mutate((state) => {
+      const events = state.inbox_events[agentId] ?? [];
+      const created = {
+        ...input,
+        agent_id: agentId,
+        sequence: events.length + 1,
+      };
+      events.push(created);
+      state.inbox_events[agentId] = events;
+      return created;
+    });
+    for (const listener of this.inboxListeners.get(agentId) ?? []) listener(event);
+    return event;
+  }
+
+  subscribeInbox(agentId, listener) {
+    const listeners = this.inboxListeners.get(agentId) ?? new Set();
+    listeners.add(listener);
+    this.inboxListeners.set(agentId, listeners);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.inboxListeners.delete(agentId);
     };
   }
 }

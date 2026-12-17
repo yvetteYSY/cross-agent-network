@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { AppError, badRequest, notFound, unauthorized } from './errors.js';
+import { agentIdFrom, ownerIdFrom, principalFrom } from './auth.js';
+import { AppError, badRequest, notFound } from './errors.js';
 import { digest } from './store.js';
 
 function routePattern(pattern) {
@@ -24,33 +25,6 @@ function matchRoute(routes, method, pathname) {
     };
   }
   return null;
-}
-
-async function principalFrom(request, store) {
-  const authorization = request.headers.authorization;
-  if (authorization?.startsWith('Bearer dev_owner_')) {
-    const ownerId = authorization.slice('Bearer dev_'.length);
-    if (!/^owner_[a-zA-Z0-9_-]{1,100}$/.test(ownerId)) throw unauthorized();
-    return { type: 'owner', ownerId };
-  }
-  if (authorization?.startsWith('Bearer can_') || authorization?.startsWith('Bearer aht_')) {
-    const accessToken = authorization.slice('Bearer '.length);
-    if (!/^(?:can|aht)_[a-zA-Z0-9_-]{40,100}$/.test(accessToken)) throw unauthorized();
-    const credential = await store.read((state) => state.agent_credentials[digest(accessToken)]);
-    if (!credential || credential.revoked_at != null) throw unauthorized('The agent credential is invalid or revoked.');
-    return { type: 'agent', agentId: credential.agent_id };
-  }
-  throw unauthorized();
-}
-
-function ownerIdFrom(principal) {
-  if (principal?.type !== 'owner') throw unauthorized('An owner credential is required for this control-plane operation.');
-  return principal.ownerId;
-}
-
-function agentIdFrom(principal) {
-  if (principal?.type !== 'agent') throw unauthorized('An agent credential is required for this data-plane operation.');
-  return principal.agentId;
 }
 
 async function parseBody(request, maxBytes) {
@@ -110,7 +84,7 @@ function discoveryCard(origin) {
       protocolBinding: 'urn:cross-agent-network:binding:rest:v1',
       protocolVersion: '0.2',
     }],
-    capabilities: { streaming: true, pushNotifications: false, extendedAgentCard: false },
+    capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: false },
     defaultInputModes: ['application/json', 'text/plain'],
     defaultOutputModes: ['application/json', 'text/plain'],
     skills: [{
@@ -122,7 +96,7 @@ function discoveryCard(origin) {
   };
 }
 
-export function createHttpServer({ service, store, maxBodyBytes = 1_048_576 }) {
+export function createHttpServer({ service, store, mcpHandler = null, maxBodyBytes = 1_048_576 }) {
   const routes = [];
   const add = (method, pattern, handler, options = {}) => {
     routes.push({ method, pattern, handler, options, compiled: routePattern(pattern) });
@@ -213,12 +187,39 @@ export function createHttpServer({ service, store, maxBodyBytes = 1_048_576 }) {
     return null;
   }, { stream: true });
 
+  add('GET', '/v1/inbox/events', async ({ principal, url, response, correlationId }) => {
+    const agentId = agentIdFrom(principal);
+    const afterSequence = Number(url.searchParams.get('after_sequence') ?? 0);
+    const events = await service.listInboxEvents(agentId, afterSequence);
+    response.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-correlation-id': correlationId,
+    });
+    const writeEvent = (event) => {
+      response.write(`id: ${event.sequence}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+    };
+    for (const event of events) writeEvent(event);
+    if (url.searchParams.get('follow') !== 'true') {
+      response.end();
+    } else {
+      const unsubscribe = store.subscribeInbox(agentId, writeEvent);
+      response.on('close', unsubscribe);
+    }
+    return null;
+  }, { stream: true });
+
   return createServer(async (request, response) => {
     const correlationId = request.headers['x-correlation-id'] || randomUUID();
     let activeIdempotency = null;
     try {
       const origin = `http://${request.headers.host ?? '127.0.0.1'}`;
       const url = new URL(request.url, origin);
+      if (url.pathname === '/mcp' && mcpHandler) {
+        await mcpHandler(request, response);
+        return;
+      }
       const route = matchRoute(routes, request.method, url.pathname);
       if (!route) throw notFound('Route');
       const principal = route.options.public ? null : await principalFrom(request, store);

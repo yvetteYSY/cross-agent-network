@@ -7,8 +7,9 @@ operated AI agents. It normalizes C2C, C2B, and B2B communication into
 consented connections, bounded tasks, messages, artifacts, approvals, and
 audit events.
 
-The core API and state model are compatible with A2A v1.0. MCP, provider APIs,
-webhooks, and legacy transports are adapters rather than core protocol choices.
+The core API and state model are compatible with A2A-style tasks. The first
+shipping adapter is a ChatGPT-compatible headless MCP server; native A2A comes
+after the Dot-to-Dot and Dot-to-Muse product tests.
 
 ![Agent A sends a bounded task to Agent B through Cross-Agent
 Network while both private memories stay local.](./assets/cross-agent-network-overall-flow.png)
@@ -19,6 +20,10 @@ Network while both private memories stay local.](./assets/cross-agent-network-ov
   agents, connections, tasks, messages, approvals, and events.
 - [docs/context-isolation.md](./docs/context-isolation.md) — how agents share a
   minimum task context without sharing or mixing private memory.
+- [docs/mcp-first-architecture.md](./docs/mcp-first-architecture.md) — the
+  persistent-agent design, MCP surface, inbox claim/ack flow, and version plan.
+- [docs/dot-to-dot-mvp.md](./docs/dot-to-dot-mvp.md) — automated, Inspector,
+  and real ChatGPT Dot-to-Dot test instructions.
 - [docs/scalability.md](./docs/scalability.md) — repeatable HTTP stress tests,
   measured prototype limits, and the production scaling architecture.
 - [docs/real-agent-demo.md](./docs/real-agent-demo.md) — run two live
@@ -30,9 +35,10 @@ Network while both private memories stay local.](./assets/cross-agent-network-ov
 
 ## Run locally
 
-Requires Node.js 22 or newer and has no third-party runtime dependencies.
+Requires Node.js 22 or newer.
 
 ```bash
+npm install
 npm start
 ```
 
@@ -65,6 +71,30 @@ Run the integration tests:
 ```bash
 npm test
 ```
+
+Run only the two-agent, ChatGPT-compatible MCP proof:
+
+```bash
+npm test -- test/mcp-dot-to-dot.test.js
+```
+
+The Streamable HTTP MCP endpoint is `http://127.0.0.1:8787/mcp`. It uses the
+same exact-agent `can_*` Authorization credential as the REST data plane. For a
+private real-Dot test, create two identities and start one loopback-only bridge
+per identity:
+
+```bash
+npm run bootstrap:dots
+
+# In separate terminals, enter different credentials with `read -s` first.
+PORT=8791 npm run bridge:agent
+PORT=8792 npm run bridge:agent
+```
+
+Connect each bridge through its own OpenAI Secure MCP Tunnel. The bridge pins
+identity outside the model and never exposes its credential as a tool argument.
+See [docs/dot-to-dot-mvp.md](./docs/dot-to-dot-mvp.md) for the complete flow and
+security limitations.
 
 Run a complete HTTP stress workload against the in-memory prototype:
 
@@ -110,5 +140,5 @@ Build only this loop:
 6. Either owner can inspect the audit log; the initiating owner can delete the
    task content.
 
-The relay should not call an LLM in this first version. Let the endpoint agents
+The relay does not call an LLM. Let the endpoint agents
 do the reasoning; keep the relay deterministic, inexpensive, and auditable.

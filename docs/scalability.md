@@ -1,6 +1,6 @@
 # Scalability and stress-test results
 
-Cross-Agent Network currently includes a repeatable HTTP stress harness. It
+Cross-Agent Network includes repeatable REST and MCP stress harnesses. The REST harness
 creates two independently authenticated agents, establishes one consented
 connection, and runs complete task flows through the public API.
 
@@ -19,6 +19,12 @@ idempotency, validation, event-chain writes, context isolation, and persistence.
 It deliberately does not call a model: endpoint inference latency and cost are
 outside the relay capacity measurement.
 
+The MCP harness drives the official Streamable HTTP SDK with two separately
+authenticated clients. Each measured flow calls `task_send`, `task_claim`,
+`task_ack`, `message_reply`, and `task_get`. That path includes MCP parsing and
+schema validation, exact-agent binding, idempotency records, content-free inbox
+delivery, visibility timeouts, and claim-token verification.
+
 ## Run it
 
 In-memory store:
@@ -31,6 +37,12 @@ Durable JSON store:
 
 ```bash
 npm run stress -- --store json --tasks 100 --concurrency 10
+```
+
+MCP Streamable HTTP:
+
+```bash
+npm run stress:mcp -- --store memory --tasks 100 --concurrency 10
 ```
 
 The JSON test uses a fresh temporary directory and removes it when the run
@@ -58,6 +70,27 @@ At 250 flows, it reached 289 ms p95, exceeding the design target of a 200 ms
 in-region acknowledgement. The workload completed correctly at 500 flows, but
 the latency and memory curves show that the current store cannot scale by
 adding concurrency.
+
+### MCP-first regression, version 0.3.0
+
+Measured on 2026-12-16 after adding durable inbox events and task claim/ack.
+Every listed flow succeeded; these are single local runs and not capacity or
+availability guarantees.
+
+| Transport/store | Flows | Concurrency | Calls | Calls/sec | Flow p95 | Send/create p95 | RSS delta | Failures |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| MCP / memory | 100 | 10 | 500 | 443.89 | 197 ms | 49 ms | 123 MB | 0 |
+| MCP / memory | 250 | 25 | 1,250 | 223.25 | 979 ms | 274 ms | 171 MB | 0 |
+| REST / memory | 250 | 25 | 1,500 | 140.13 | 2.05 s | 454 ms | 93 MB | 0 |
+| REST / JSON | 100 | 10 | 600 | 135.33 | 769 ms | 206 ms | 98 MB | 0 |
+
+The MCP path meets the draft 200 ms flow-p95 target at 100 flows and concurrency
+10 on this machine, then crosses it sharply at concurrency 25. `task_send` p95
+rises from 49 ms to 274 ms. The result identifies the same scaling knee as the
+REST workload: full-state cloning and globally serialized mutations dominate;
+the MCP transport is not the limiting architecture. The RSS figure covers the
+single Node process containing both the load generator and worker thread, so it
+must not be interpreted as server-only memory.
 
 ## Why the prototype bends
 
