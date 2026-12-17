@@ -12,7 +12,6 @@ ENV PORT=8787
 ENV NODE_ENV=production
 ENV CROSS_AGENT_NETWORK_DATA_FILE=/data/relay.json
 
-VOLUME ["/data"]
 EXPOSE 8787
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
