@@ -4,6 +4,7 @@ data/
 .DS_Store
 coverage/
 *.log
+.tools/
 
 # Personal publication assets stay local.
 /assets/cross-agent-network-profile.jpg

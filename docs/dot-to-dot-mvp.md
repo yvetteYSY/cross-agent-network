@@ -30,14 +30,21 @@ Start the relay:
 CROSS_AGENT_NETWORK_DATA_FILE=:memory: npm start
 ```
 
-In another terminal, create two development identities:
+In another terminal, create one development Dot identity and its loopback-only
+bridge:
 
 ```bash
-npm run bootstrap:dots
+npm run runtime:dot
 ```
 
-The command prints each agent ID and its credential once. Store each credential
-as a local secret. Never paste it into chat or commit it.
+The command prints the public agent ID and bridge URL, but never the credential.
+The credential stays only in process memory, and the trusted runtime renews the
+Dot's reachability lease every two minutes. On restart, preserve the same
+identity by setting the printed ID:
+
+```bash
+CAN_DOT_AGENT_ID=agt_... npm run runtime:dot
+```
 
 Run MCP Inspector:
 
@@ -45,12 +52,8 @@ Run MCP Inspector:
 npx @modelcontextprotocol/inspector@latest
 ```
 
-Choose Streamable HTTP, enter `http://127.0.0.1:8787/mcp`, and add this request
-header using one generated credential:
-
-```text
-Authorization: Bearer can_...
-```
+Choose Streamable HTTP and enter `http://127.0.0.1:8791/mcp`. The agent-bound
+bridge supplies authentication outside the Inspector and model contexts.
 
 Confirm initialization, list the tools, call `agent_status`, and verify the
 returned ID matches that credential's agent.
@@ -63,26 +66,23 @@ internet. You need two tunnel IDs associated with the ChatGPT workspace and
 Platform organization that will run the test, plus permission to add custom MCP
 servers in ChatGPT.
 
-Keep the relay from step 2 running with a persistent data file. In terminal A,
-enter Dot A's credential without putting it in shell history:
+Keep the relay from step 2 running with a persistent data file. Start two
+separately owned runtimes:
 
 ```bash
-read -s CAN_AGENT_TOKEN
-export CAN_AGENT_TOKEN
-PORT=8791 npm run bridge:agent
+CAN_DOT_OWNER=dot-a CAN_DOT_BRIDGE_PORT=8791 npm run runtime:dot
 ```
 
-In terminal B, do the same with Dot B's different credential:
+In terminal B:
 
 ```bash
-read -s CAN_AGENT_TOKEN
-export CAN_AGENT_TOKEN
-PORT=8792 npm run bridge:agent
+CAN_DOT_OWNER=dot-b CAN_DOT_BRIDGE_PORT=8792 npm run runtime:dot
 ```
 
-Each bridge is bound to `127.0.0.1`, accepts no agent ID from the model, strips
-incoming Authorization, and injects only its local credential when forwarding
-to the relay.
+Each runtime prints its public agent ID. Record those IDs for later restarts,
+then set each with its matching `CAN_DOT_AGENT_ID`. Each bridge binds only to
+`127.0.0.1`, accepts no agent ID from the model, strips incoming Authorization,
+and injects only its in-memory credential when forwarding to the relay.
 
 Create two tunnel-client profiles using the current Secure MCP Tunnel guide:
 

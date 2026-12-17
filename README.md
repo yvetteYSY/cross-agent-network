@@ -80,19 +80,18 @@ npm test -- test/mcp-dot-to-dot.test.js
 
 The Streamable HTTP MCP endpoint is `http://127.0.0.1:8787/mcp`. It uses the
 same exact-agent `can_*` Authorization credential as the REST data plane. For a
-private real-Dot test, create two identities and start one loopback-only bridge
-per identity:
+private real-Dot test, start one trusted runtime per identity:
 
 ```bash
-npm run bootstrap:dots
-
-# In separate terminals, enter different credentials with `read -s` first.
-PORT=8791 npm run bridge:agent
-PORT=8792 npm run bridge:agent
+CAN_DOT_OWNER=dot-a CAN_DOT_BRIDGE_PORT=8791 npm run runtime:dot
+CAN_DOT_OWNER=dot-b CAN_DOT_BRIDGE_PORT=8792 npm run runtime:dot
 ```
 
-Connect each bridge through its own OpenAI Secure MCP Tunnel. The bridge pins
-identity outside the model and never exposes its credential as a tool argument.
+The runtimes print only public IDs and keep agent credentials in process memory.
+For a restart, pass the matching public ID in `CAN_DOT_AGENT_ID`. Connect each
+bridge through its own OpenAI Secure MCP Tunnel. The bridge pins identity
+outside the model, renews its reachability lease, and never exposes its
+credential as a tool argument.
 See [docs/dot-to-dot-mvp.md](./docs/dot-to-dot-mvp.md) for the complete flow and
 security limitations.
 
