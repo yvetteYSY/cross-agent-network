@@ -5,7 +5,7 @@ import { digest } from './store.js';
 const DEFAULT_SCOPE = 'can:agent';
 const ACCESS_TOKEN_SECONDS = 15 * 60;
 const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
-const AUTHORIZATION_REQUEST_SECONDS = 10 * 60;
+const AUTHORIZATION_REQUEST_SECONDS = 30 * 60;
 const AUTHORIZATION_CODE_SECONDS = 5 * 60;
 const MAX_OAUTH_BODY_BYTES = 64 * 1024;
 

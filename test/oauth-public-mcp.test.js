@@ -129,6 +129,10 @@ test('OAuth discovery, PKCE enrollment, refresh, revocation, and exact Dot ident
   const verifier = randomBytes(32).toString('base64url');
   const challenge = createHash('sha256').update(verifier, 'ascii').digest('base64url');
   const requestId = await beginAuthorization(oauthClient, challenge);
+  const authorizationRequest = await store.read((state) => state.oauth_authorization_requests[requestId]);
+  const authorizationWindowMs = Date.parse(authorizationRequest.expires_at) - Date.parse(authorizationRequest.created_at);
+  assert.ok(authorizationWindowMs >= 30 * 60 * 1000 - 1_000);
+  assert.ok(authorizationWindowMs <= 30 * 60 * 1000 + 1_000);
   const approved = await form('/authorize', {
     request_id: requestId,
     enrollment_code: enrollmentCode,
